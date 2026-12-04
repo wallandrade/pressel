@@ -238,6 +238,15 @@ module.exports = async (req, res) => {
                 return;
             }
 
+            const rawButton = sanitizeText(body.buttonUrl || "", MAX_TEXT_LENGTH);
+            if (rawButton && !sanitizeButtonUrl(rawButton)) {
+                res.status(400).json({
+                    ok: false,
+                    error: "Link invalido. Use um endereco que comece com http:// ou https://."
+                });
+                return;
+            }
+
             const config = await savePageConfig(pageKey, body);
             res.status(200).json({
                 ok: true,

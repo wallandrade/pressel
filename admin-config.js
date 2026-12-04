@@ -380,7 +380,12 @@
             return Promise.reject(new Error(imageError));
         }
 
+        var rawButton = nextConfig && nextConfig.buttonUrl ? String(nextConfig.buttonUrl).trim() : "";
         var normalized = normalizeConfig(nextConfig);
+
+        if (rawButton && !normalized.buttonUrl) {
+            return Promise.reject(new Error("Link invalido. Use um endereco que comece com http:// ou https://."));
+        }
 
         return fetch("/api/page-config", {
             method: "POST",

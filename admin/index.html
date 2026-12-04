@@ -1031,13 +1031,24 @@
                     buttonText: buttonTextInput.value
                 })
                     .then(function (saved) {
-                        var link = (saved && saved.buttonUrl) || buttonInput.value.trim() || "(nenhum link)";
-                        var message = "Link do botao salvo no banco com sucesso.\nPagina: " + pageLabel + "\nLink: " + link;
+                        var savedLink = saved && saved.buttonUrl ? saved.buttonUrl : "";
+                        var message;
+                        if (!savedLink) {
+                            message = "Salvo. O link do botao ficou em branco; a pagina publica vai usar o link padrao do site.\nPagina: " + pageLabel;
+                        } else {
+                            message = "Link do botao salvo no banco com sucesso.\nPagina: " + pageLabel + "\nLink: " + savedLink;
+                        }
                         setStatus(message, false);
                         window.alert(message);
                     })
                     .catch(function (error) {
-                        setStatus(error.message || "Nao foi possivel salvar o link no banco.", true);
+                        var msg = error.message || "Nao foi possivel salvar o link no banco.";
+                        if (/nao autorizado/i.test(msg)) {
+                            msg = "Sessao expirada ou voce nao esta logado. Entre de novo para salvar.";
+                            showLogin();
+                            setLoginStatus(msg, true);
+                        }
+                        setStatus(msg, true);
                     })
                     .then(function () {
                         saveBtn.disabled = false;
