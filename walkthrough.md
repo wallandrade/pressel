@@ -1,59 +1,59 @@
-# Project Walkthrough: Pressel Layout & Design Updates
+# Pressel — Project Walkthrough
 
-This document summarizes the changes made to the "Pressel" project to fix layout issues, synchronize designs, and update tracking codes.
+Static landing pages (WhatsApp/Telegram invite buttons) plus a small admin panel, deployed on Vercel.
+Values below were taken from the code in this repository.
 
-## 🎯 Key Objectives Achieved
+## Production URLs
 
-1.  **Layout Fixes**: Resolved the issue where the main card was "moving" or not centered.
-2.  **Design Synchronization**: Matched the Main Page design to the WhatsApp Page design.
-3.  **Content Configuration**:
-    *   **Main Page (`/pressel/`)**: Configured for **Group Invite**.
-    *   **WhatsApp Page (`/pressel/whatsapp/`)**: Configured for **Personal WhatsApp**.
-4.  **Facebook Pixel**: Updated the tracking code on the WhatsApp page.
+- Vercel alias: `https://pressel-topaz.vercel.app`
+- Custom domains attached to the Vercel project: `schutz-oferta.com`, `be-imports.com` (and their `www.` versions).
+- Every page is served at the root of the domain, e.g. `https://pressel-topaz.vercel.app/grupo5`. There is no `/pressel` path (it returns 404).
 
-## 🛠️ Technical Changes
+## Pages
 
-### 1. Layout Stabilization
-- **Problem**: The background animation was causing the layout to shift, and flexbox centering was inconsistent.
-- **Solution**: 
-    - Switched `body` to use **CSS Grid** (`display: grid; place-items: center`) for robust centering.
-    - Changed `.background-glow` to **`position: fixed`** with `100%` width/height to stop movement.
-    - Added `overflow-x: hidden` to prevent horizontal scrolling.
-    - Added `?v=1.1` to the CSS link to force a cache refresh.
+| Path | File | What it is |
+|------|------|------------|
+| `/` | `index.html` | "Grupo VIP" — button to join a WhatsApp group |
+| `/grupo2`, `/grupo6`, `/grupo7` | `grupoN/index.html` | "Grupo Ka Imports" — button to join a WhatsApp group |
+| `/grupo5` | `grupo5/index.html` | "Yuri Importação" — logo + group button; fires `Lead` only on click (with a unique `eventID`) |
+| `/importacao` | `importacao/index.html` | "Importação" — "Ir para grupo Oficial" button (WhatsApp) |
+| `/mikeimports` | `mikeimports/index.html` | "Mike Imports" — group button (WhatsApp) |
+| `/whatsapp` | `whatsapp/index.html` | "Atendimento VIP" — personal WhatsApp chat button (`wa.me`) |
+| `/kaimportstelegram` | `kaimportstelegram/index.html` | "Atendimento no Telegram" — Telegram button |
+| `/admin` | `admin/index.html` | Admin panel (login required) |
 
-### 2. File Updates
+Shared styles: `style.css` (root), plus `whatsapp/style.css` and `kaimportstelegram/style.css`.
 
-#### `index.html` (Main Page)
-- **Structure**: Overwritten with the cleaner structure from `/whatsapp/index.html`.
-- **Content**:
-    - **Title**: "Grupo VIP"
-    - **Button**: "ENTRAR NO GRUPO"
-    - **Link**: WhatsApp Group URL
-- **Styling**: References `style.css` (rooted).
+## Facebook (Meta) Pixel
 
-#### `style.css` (Main Styles)
-- **Synced**: content matched to `whatsapp/style.css` but with the **grid centering fix** applied.
-- **Background**: Fixed position, no rotation animation.
+- Pixel ID in use on all public landing pages: `2192315925021228` (the old ID mentioned in earlier versions of this document is no longer used).
+- `PageView` fires on page load; `Lead` fires when the main button is clicked.
+- The admin panel (`/admin`) does **not** load the pixel.
 
-#### `whatsapp/index.html` (Sub-page)
-- **Structure**: Kept original structure.
-- **Content**:
-    - **Title**: "Atendimento VIP"
-    - **Button**: "CHAMAR NO WHATSAPP"
-    - **Link**: Personal WhatsApp URL (`wa.me/...`)
-- **Tracking**: 
-    - Updated Facebook Pixel code to ID `1626935762075878`.
-    - Added **Manual Event Tracking**: `onclick="fbq('track', 'Lead')"` on the button to ensure events are captured even if the automatic tool fails.
+## Admin panel and API
 
-## 🚀 Deployment Status
+The panel lets the owner change, per page: photo URL, button link, title, description and button text.
+`admin-config.js` is loaded by each landing page and applies the saved values on top of the static HTML.
 
-All changes have been committed and pushed to the `main` branch.
-- **Repository**: `origin main`
-- **Latest Commit**: Updated Pixel and Design Sync.
+- `api/admin-login.js` — `POST`, checks `ADMIN_USERNAME` / `ADMIN_PASSWORD` (constant-time compare), issues a signed session cookie (`HttpOnly; Secure; SameSite=Strict`, 8 hours). After 5 failed attempts from the same IP the login is blocked for 15 minutes (counter in Redis/KV, in-memory fallback).
+- `api/admin-session.js` — `GET`, tells whether the current cookie is valid.
+- `api/admin-logout.js` — `POST`, clears the cookie.
+- `api/page-config.js` — `GET` is public (landing pages read it); `POST`/`DELETE` require the admin session. Button links must be `http(s)`; photos must be `http(s)` or a site path (not `//host`).
+- `api/admin-images.js` — admin session required; stores uploaded images (data URLs of PNG/JPEG/WEBP/GIF, validated on the server) in Redis/KV.
 
-### Production URL Note
-If deploying on Vercel from the repository root, the URL is likely:
-> `https://schutz-oferta.com/` (for the main page)
-> `https://schutz-oferta.com/whatsapp/` (for the WhatsApp page)
+Environment variables (set in Vercel, never committed): `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, and the Redis/KV variables read by `api/_kv.js` (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or the `UPSTASH_REDIS_REST_*` / `REDIS_REST_API_*` equivalents).
 
-*(Accessing `/pressel` usually results in 404 unless the project structure is changed)*.
+## Security headers and indexing (`vercel.json`, `robots.txt`)
+
+- All routes: `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`.
+- Landing pages: a Content-Security-Policy that allows the Meta Pixel (`connect.facebook.net`, `facebook.com`) and Google Fonts. If you add another third-party script, allow its domain there.
+- `/admin`: stricter CSP (no pixel), `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Robots-Tag: noindex`, `Cache-Control: no-store`, and a `noindex` meta tag.
+- `robots.txt` blocks `/admin` and `/api/`.
+
+## Routing
+
+`vercel.json` rewrites `/`, `/grupo5`, `/importacao`, `/mikeimports` and `/admin` (with and without trailing slash) to their `index.html`; `cleanUrls` is on, so the other folders resolve on their own.
+
+## Deploy
+
+Pushing to `main` deploys to production on Vercel; other branches get preview deployments.
