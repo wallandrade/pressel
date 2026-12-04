@@ -109,7 +109,7 @@
         }
     }
 
-    var GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png; os demais campos foram salvos.";
+    var GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png. A foto anterior foi mantida; os demais campos foram salvos.";
 
     function isDataImageUrl(value) {
         var raw = sanitizeUrl(value).toLowerCase();
@@ -398,20 +398,25 @@
             return Promise.reject(new Error("Link invalido. Use um endereco que comece com http:// ou https://."));
         }
 
+        var payload = {
+            page: pageKey,
+            buttonUrl: normalized.buttonUrl,
+            titleText: normalized.titleText,
+            descriptionText: normalized.descriptionText,
+            buttonText: normalized.buttonText
+        };
+        var rawImage = sanitizeUrl(nextConfig && nextConfig.imageUrl);
+        if (!isDataImageUrl(rawImage)) {
+            payload.imageUrl = compactImageUrl(normalized.imageUrl);
+        }
+
         return fetch("/api/page-config", {
             method: "POST",
             credentials: "same-origin",
             headers: {
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({
-                page: pageKey,
-                imageUrl: compactImageUrl(normalized.imageUrl),
-                buttonUrl: normalized.buttonUrl,
-                titleText: normalized.titleText,
-                descriptionText: normalized.descriptionText,
-                buttonText: normalized.buttonText
-            })
+            body: JSON.stringify(payload)
         })
             .then(readJson)
             .then(function (data) {

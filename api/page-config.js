@@ -89,7 +89,7 @@ function sanitizeImageUrl(value) {
     return "";
 }
 
-const GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png; os demais campos foram salvos.";
+const GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png. A foto anterior foi mantida; os demais campos foram salvos.";
 
 function isDataImageUrl(value) {
     return sanitizeText(value, MAX_IMAGE_URL_LENGTH).toLowerCase().startsWith("data:");
@@ -147,9 +147,25 @@ async function getPageConfig(pageKey) {
     return normalizePageConfig(raw);
 }
 
+function shouldKeepStoredImage(config) {
+    if (!config || !Object.prototype.hasOwnProperty.call(config, "imageUrl")) {
+        return true;
+    }
+    const raw = config.imageUrl;
+    if (typeof raw !== "string") {
+        return true;
+    }
+    return isDataImageUrl(raw);
+}
+
 async function savePageConfig(pageKey, config) {
     const kv = getKvClient();
+    const current = await getPageConfig(pageKey);
     const next = normalizePageConfig(config);
+
+    if (shouldKeepStoredImage(config)) {
+        next.imageUrl = current.imageUrl;
+    }
 
     if (!hasAnyField(next)) {
         await kv.del(pageKeyName(pageKey));
