@@ -74,6 +74,36 @@
         return value.trim();
     }
 
+    // Link do botao: so aceita http/https (bloqueia javascript:, data:, etc).
+    function sanitizeHttpUrl(value) {
+        var url = sanitizeUrl(value);
+        if (!url) {
+            return "";
+        }
+
+        try {
+            var parsed = new URL(url);
+            return (parsed.protocol === "http:" || parsed.protocol === "https:") ? url : "";
+        } catch (err) {
+            return "";
+        }
+    }
+
+    // Foto: aceita http/https ou caminho do proprio site (/x.png). Bloqueia "//" (protocolo relativo),
+    // "\\" e outros esquemas.
+    function sanitizeImageUrl(value) {
+        var url = sanitizeUrl(value);
+        if (!url) {
+            return "";
+        }
+
+        if (url.charAt(0) === "/") {
+            return (url.charAt(1) === "/" || url.charAt(1) === "\\") ? "" : url;
+        }
+
+        return sanitizeHttpUrl(url);
+    }
+
     function sanitizeText(value) {
         if (typeof value !== "string") {
             return "";
@@ -97,8 +127,8 @@
         }
 
         return {
-            imageUrl: sanitizeUrl(config.imageUrl || ""),
-            buttonUrl: sanitizeUrl(config.buttonUrl || ""),
+            imageUrl: sanitizeImageUrl(config.imageUrl || ""),
+            buttonUrl: sanitizeHttpUrl(config.buttonUrl || ""),
             titleText: sanitizeText(config.titleText || ""),
             descriptionText: sanitizeText(config.descriptionText || ""),
             buttonText: sanitizeText(config.buttonText || "")
@@ -135,8 +165,8 @@
         var description = document.querySelector(".card p");
 
         pageDefaults = {
-            imageUrl: image ? sanitizeUrl(image.getAttribute("src") || "") : "",
-            buttonUrl: button ? sanitizeUrl(button.getAttribute("href") || "") : "",
+            imageUrl: image ? sanitizeImageUrl(image.getAttribute("src") || "") : "",
+            buttonUrl: button ? sanitizeHttpUrl(button.getAttribute("href") || "") : "",
             titleText: title ? sanitizeText(title.textContent || "") : "",
             descriptionText: description ? sanitizeText(description.textContent || "") : "",
             buttonText: button ? sanitizeText(button.textContent || "") : ""
@@ -173,7 +203,12 @@
             wrapper.appendChild(image);
         }
 
-        image.src = imageUrl;
+        var safeImage = sanitizeImageUrl(imageUrl);
+        if (!safeImage) {
+            return;
+        }
+
+        image.src = safeImage;
     }
 
     function applyButtonLink(buttonUrl) {
@@ -186,7 +221,12 @@
             return;
         }
 
-        button.setAttribute("href", buttonUrl);
+        var safeLink = sanitizeHttpUrl(buttonUrl);
+        if (!safeLink) {
+            return;
+        }
+
+        button.setAttribute("href", safeLink);
     }
 
     function applyTitleText(titleText) {
@@ -281,7 +321,7 @@
     }
 
     function compactImageUrl(value) {
-        var url = sanitizeUrl(value);
+        var url = sanitizeImageUrl(value);
         if (!url || url.indexOf("data:") === 0) {
             return "";
         }

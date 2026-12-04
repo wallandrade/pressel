@@ -66,7 +66,12 @@ function sanitizeImageUrl(value) {
         return "";
     }
 
-    if (isHttpUrl(url) || url.startsWith("/")) {
+    if (isHttpUrl(url)) {
+        return url;
+    }
+
+    // Caminho do proprio site (/x.png); bloqueia "//host" (protocolo relativo) e "/\\host".
+    if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) {
         return url;
     }
 
