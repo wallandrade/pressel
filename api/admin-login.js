@@ -63,6 +63,50 @@ function memoryPrune(now) {
     });
 }
 
+async function readTtl(kv, key) {
+    try {
+        return Number(await kv.ttl(key));
+    } catch (error) {
+        return -1;
+    }
+}
+
+// Garante expiracao da chave. Retorna o TTL em segundos, ou 0 se nao deu
+// para confirmar (a chave e removida: nunca bloqueia sem TTL).
+async function ensureFailureTtl(kv, key, count) {
+    let ttl = await readTtl(kv, key);
+    if (count === 1 || ttl < 0) {
+        try {
+            await kv.expire(key, LOCK_WINDOW_SECONDS);
+        } catch (error) {
+            // confere o TTL abaixo; expire que falha nao pode deixar a chave eterna
+        }
+        ttl = await readTtl(kv, key);
+    }
+
+    if (ttl > 0) {
+        return ttl;
+    }
+
+    try {
+        await kv.del(key);
+    } catch (error) {
+        // sem TTL confirmado: o chamador nao bloqueia por esta chave
+    }
+    return 0;
+}
+
+function memoryRegisterFailure(ipKey) {
+    const now = Date.now();
+    memoryPrune(now);
+    const entry = memoryFailures.get(ipKey);
+    if (!entry || entry.resetAt <= now) {
+        memoryFailures.set(ipKey, { count: 1, resetAt: now + LOCK_WINDOW_SECONDS * 1000 });
+        return;
+    }
+    entry.count += 1;
+}
+
 async function getLockState(ipKey) {
     // Retorna { locked, retryAfter }.
     if (isKvConfigured()) {
@@ -71,10 +115,13 @@ async function getLockState(ipKey) {
             const key = FAIL_KEY_PREFIX + ipKey;
             const count = Number(await kv.get(key)) || 0;
             if (count >= MAX_FAILED_ATTEMPTS) {
-                const ttl = Number(await kv.ttl(key));
-                return { locked: true, retryAfter: ttl > 0 ? ttl : LOCK_WINDOW_SECONDS };
+                const ttl = await ensureFailureTtl(kv, key, count);
+                if (ttl > 0) {
+                    return { locked: true, retryAfter: ttl };
+                }
+            } else {
+                return { locked: false, retryAfter: 0 };
             }
-            return { locked: false, retryAfter: 0 };
         } catch (error) {
             // cai para a memoria
         }
@@ -95,22 +142,20 @@ async function registerFailure(ipKey) {
             const kv = getKvClient();
             const key = FAIL_KEY_PREFIX + ipKey;
             const count = Number(await kv.incr(key));
-            if (count === 1) {
-                await kv.expire(key, LOCK_WINDOW_SECONDS);
+            const ttl = await ensureFailureTtl(kv, key, count);
+            if (ttl > 0) {
+                return;
             }
-            return;
         } catch (error) {
-            // cai para a memoria
+            try {
+                await getKvClient().del(FAIL_KEY_PREFIX + ipKey);
+            } catch (ignore) {
+                // sem TTL confirmado: nao deixar a chave decidir o bloqueio
+            }
         }
     }
 
-    const now = Date.now();
-    const entry = memoryFailures.get(ipKey);
-    if (!entry || entry.resetAt <= now) {
-        memoryFailures.set(ipKey, { count: 1, resetAt: now + LOCK_WINDOW_SECONDS * 1000 });
-        return;
-    }
-    entry.count += 1;
+    memoryRegisterFailure(ipKey);
 }
 
 async function clearFailures(ipKey) {
