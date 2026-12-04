@@ -89,9 +89,15 @@ function sanitizeImageUrl(value) {
     return "";
 }
 
+const GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png; os demais campos foram salvos.";
+
+function isDataImageUrl(value) {
+    return sanitizeText(value, MAX_IMAGE_URL_LENGTH).toLowerCase().startsWith("data:");
+}
+
 function rejectedImageUrl(value) {
     const raw = sanitizeText(value, MAX_IMAGE_URL_LENGTH);
-    if (!raw || sanitizeImageUrl(raw)) {
+    if (!raw || isDataImageUrl(raw) || sanitizeImageUrl(raw)) {
         return "";
     }
     return IMAGE_URL_ERROR;
@@ -247,12 +253,17 @@ module.exports = async (req, res) => {
                 return;
             }
 
+            const droppedGalleryImage = isDataImageUrl(body.imageUrl);
             const config = await savePageConfig(pageKey, body);
-            res.status(200).json({
+            const payload = {
                 ok: true,
                 page: pageKey,
                 config
-            });
+            };
+            if (droppedGalleryImage) {
+                payload.warning = GALLERY_IMAGE_NOTICE;
+            }
+            res.status(200).json(payload);
             return;
         }
 

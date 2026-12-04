@@ -1015,6 +1015,7 @@
             saveBtn.addEventListener("click", function () {
                 var pageKey = pageSelect.value;
                 var pageLabel = pages[pageKey] ? pages[pageKey].label : pageKey;
+                var galleryNotice = configApi.galleryImageNotice(imageInput.value);
                 var imageError = configApi.imageUrlError(imageInput.value);
                 if (imageError) {
                     setStatus(imageError, true);
@@ -1033,7 +1034,12 @@
                     .then(function (saved) {
                         var savedLink = saved && saved.buttonUrl ? saved.buttonUrl : "";
                         var message;
-                        if (!savedLink) {
+                        if (galleryNotice) {
+                            message = galleryNotice;
+                            if (savedLink) {
+                                message += "\nLink: " + savedLink;
+                            }
+                        } else if (!savedLink) {
                             message = "Salvo. O link do botao ficou em branco; a pagina publica vai usar o link padrao do site.\nPagina: " + pageLabel;
                         } else {
                             message = "Link do botao salvo no banco com sucesso.\nPagina: " + pageLabel + "\nLink: " + savedLink;

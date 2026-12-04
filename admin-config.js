@@ -109,12 +109,23 @@
         }
     }
 
+    var GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png; os demais campos foram salvos.";
+
+    function isDataImageUrl(value) {
+        var raw = sanitizeUrl(value).toLowerCase();
+        return raw.indexOf("data:") === 0;
+    }
+
     function imageUrlError(value) {
         var raw = sanitizeUrl(value);
-        if (!raw || sanitizeImageUrl(raw)) {
+        if (!raw || isDataImageUrl(raw) || sanitizeImageUrl(raw)) {
             return "";
         }
         return "URL da foto recusada. Use https:// ou um caminho do site comecando com / (ex.: /foto.png).";
+    }
+
+    function galleryImageNotice(value) {
+        return isDataImageUrl(value) ? GALLERY_IMAGE_NOTICE : "";
     }
 
     function sanitizeText(value) {
@@ -459,6 +470,7 @@
         fetchServerPageConfig: fetchServerPageConfig,
         saveServerPageConfig: saveServerPageConfig,
         imageUrlError: imageUrlError,
+        galleryImageNotice: galleryImageNotice,
         clearServerPageConfig: clearServerPageConfig
     };
 
