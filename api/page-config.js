@@ -60,17 +60,47 @@ function sanitizeButtonUrl(value) {
     return isHttpUrl(url) ? url : "";
 }
 
+function isHttpsUrl(value) {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === "https:";
+    } catch (error) {
+        return false;
+    }
+}
+
+const IMAGE_URL_ERROR = "URL da foto recusada. Use https:// ou um caminho do site comecando com / (ex.: /foto.png).";
+
 function sanitizeImageUrl(value) {
     const url = sanitizeText(value, MAX_IMAGE_URL_LENGTH);
     if (!url || url.startsWith("data:")) {
         return "";
     }
 
-    if (isHttpUrl(url) || url.startsWith("/")) {
+    if (isHttpsUrl(url)) {
+        return url;
+    }
+
+    // Caminho do proprio site (/x.png). Bloqueia "//host", "/\\host" e http:.
+    if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) {
         return url;
     }
 
     return "";
+}
+
+const GALLERY_IMAGE_NOTICE = "Foto da galeria não foi publicada: use uma URL https:// ou um caminho /foto.png. A foto anterior foi mantida; os demais campos foram salvos.";
+
+function isDataImageUrl(value) {
+    return sanitizeText(value, MAX_IMAGE_URL_LENGTH).toLowerCase().startsWith("data:");
+}
+
+function rejectedImageUrl(value) {
+    const raw = sanitizeText(value, MAX_IMAGE_URL_LENGTH);
+    if (!raw || isDataImageUrl(raw) || sanitizeImageUrl(raw)) {
+        return "";
+    }
+    return IMAGE_URL_ERROR;
 }
 
 function emptyPageConfig() {
@@ -117,9 +147,25 @@ async function getPageConfig(pageKey) {
     return normalizePageConfig(raw);
 }
 
+function shouldKeepStoredImage(config) {
+    if (!config || !Object.prototype.hasOwnProperty.call(config, "imageUrl")) {
+        return true;
+    }
+    const raw = config.imageUrl;
+    if (typeof raw !== "string") {
+        return true;
+    }
+    return isDataImageUrl(raw);
+}
+
 async function savePageConfig(pageKey, config) {
     const kv = getKvClient();
+    const current = await getPageConfig(pageKey);
     const next = normalizePageConfig(config);
+
+    if (shouldKeepStoredImage(config)) {
+        next.imageUrl = current.imageUrl;
+    }
 
     if (!hasAnyField(next)) {
         await kv.del(pageKeyName(pageKey));
@@ -208,12 +254,32 @@ module.exports = async (req, res) => {
                 return;
             }
 
+            const imageError = rejectedImageUrl(body.imageUrl);
+            if (imageError) {
+                res.status(400).json({ ok: false, error: imageError });
+                return;
+            }
+
+            const rawButton = sanitizeText(body.buttonUrl || "", MAX_TEXT_LENGTH);
+            if (rawButton && !sanitizeButtonUrl(rawButton)) {
+                res.status(400).json({
+                    ok: false,
+                    error: "Link invalido. Use um endereco que comece com http:// ou https://."
+                });
+                return;
+            }
+
+            const droppedGalleryImage = isDataImageUrl(body.imageUrl);
             const config = await savePageConfig(pageKey, body);
-            res.status(200).json({
+            const payload = {
                 ok: true,
                 page: pageKey,
                 config
-            });
+            };
+            if (droppedGalleryImage) {
+                payload.warning = GALLERY_IMAGE_NOTICE;
+            }
+            res.status(200).json(payload);
             return;
         }
 

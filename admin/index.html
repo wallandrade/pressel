@@ -4,29 +4,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow, noarchive">
     <title>Painel Administrativo</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
-
-    <!-- Meta Pixel Code -->
-    <script>
-    !function(f,b,e,v,n,t,s)
-    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-    n.queue=[];t=b.createElement(e);t.async=!0;
-    t.src=v;s=b.getElementsByTagName(e)[0];
-    s.parentNode.insertBefore(t,s)}(window, document,'script',
-    'https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', '2192315925021228');
-    fbq('track', 'PageView');
-    </script>
-    <noscript><img height="1" width="1" style="display:none"
-    src="https://www.facebook.com/tr?id=2192315925021228&ev=PageView&noscript=1"
-    /></noscript>
-    <!-- End Meta Pixel Code -->
 
     <style>
         :root {
@@ -1032,6 +1015,12 @@
             saveBtn.addEventListener("click", function () {
                 var pageKey = pageSelect.value;
                 var pageLabel = pages[pageKey] ? pages[pageKey].label : pageKey;
+                var galleryNotice = configApi.galleryImageNotice(imageInput.value);
+                var imageError = configApi.imageUrlError(imageInput.value);
+                if (imageError) {
+                    setStatus(imageError, true);
+                    return;
+                }
                 setStatus("Salvando no banco de dados...", false, true);
                 saveBtn.disabled = true;
 
@@ -1043,13 +1032,29 @@
                     buttonText: buttonTextInput.value
                 })
                     .then(function (saved) {
-                        var link = (saved && saved.buttonUrl) || buttonInput.value.trim() || "(nenhum link)";
-                        var message = "Link do botao salvo no banco com sucesso.\nPagina: " + pageLabel + "\nLink: " + link;
+                        var savedLink = saved && saved.buttonUrl ? saved.buttonUrl : "";
+                        var message;
+                        if (galleryNotice) {
+                            message = galleryNotice;
+                            if (savedLink) {
+                                message += "\nLink: " + savedLink;
+                            }
+                        } else if (!savedLink) {
+                            message = "Salvo. O link do botao ficou em branco; a pagina publica vai usar o link padrao do site.\nPagina: " + pageLabel;
+                        } else {
+                            message = "Link do botao salvo no banco com sucesso.\nPagina: " + pageLabel + "\nLink: " + savedLink;
+                        }
                         setStatus(message, false);
                         window.alert(message);
                     })
                     .catch(function (error) {
-                        setStatus(error.message || "Nao foi possivel salvar o link no banco.", true);
+                        var msg = error.message || "Nao foi possivel salvar o link no banco.";
+                        if (/nao autorizado/i.test(msg)) {
+                            msg = "Sessao expirada ou voce nao esta logado. Entre de novo para salvar.";
+                            showLogin();
+                            setLoginStatus(msg, true);
+                        }
+                        setStatus(msg, true);
                     })
                     .then(function () {
                         saveBtn.disabled = false;

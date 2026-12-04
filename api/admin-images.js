@@ -4,6 +4,52 @@ const { isKvConfigured, getKvClient } = require("./_kv");
 const IMAGE_LIBRARY_KEY = "presselAdminImageLibraryDbV1";
 const MAX_ITEMS = 30;
 const MAX_BASE64_LENGTH = 2_800_000;
+// O painel limita o arquivo a 2 MB; no servidor aceitamos um pouco mais de folga.
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024 + 64 * 1024;
+const DATA_URL_PATTERN = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+function hasValidSignature(mime, bytes) {
+    const startsWith = (sig, offset) => sig.every((b, i) => bytes[(offset || 0) + i] === b);
+
+    if (mime === "image/png") {
+        return startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    }
+    if (mime === "image/jpeg" || mime === "image/jpg") {
+        return startsWith([0xff, 0xd8, 0xff]);
+    }
+    if (mime === "image/gif") {
+        return startsWith([0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) || startsWith([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+    }
+    if (mime === "image/webp") {
+        return startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8);
+    }
+    return false;
+}
+
+// Retorna "" se valido ou a mensagem de erro.
+function validateImageDataUrl(src) {
+    if (src.length > MAX_BASE64_LENGTH) {
+        return "Imagem muito grande para salvar.";
+    }
+
+    const match = DATA_URL_PATTERN.exec(src);
+    if (!match) {
+        return "Formato invalido. Envie PNG, JPG, WEBP ou GIF.";
+    }
+
+    const bytes = Buffer.from(match[2], "base64");
+    if (bytes.length === 0) {
+        return "Imagem invalida.";
+    }
+    if (bytes.length > MAX_IMAGE_BYTES) {
+        return "Imagem muito grande para salvar.";
+    }
+    if (!hasValidSignature(match[1], bytes)) {
+        return "O conteudo do arquivo nao corresponde a uma imagem valida.";
+    }
+
+    return "";
+}
 
 function normalizeLibrary(list) {
     if (!Array.isArray(list)) {
@@ -58,6 +104,8 @@ function mergeWithDedupBySrc(newSrc, current) {
 }
 
 module.exports = async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+
     if (!ensureAdminSession(req, res)) {
         return;
     }
@@ -83,8 +131,9 @@ module.exports = async (req, res) => {
                 return;
             }
 
-            if (src.length > MAX_BASE64_LENGTH) {
-                res.status(400).json({ ok: false, error: "Imagem muito grande para salvar." });
+            const validationError = validateImageDataUrl(src);
+            if (validationError) {
+                res.status(400).json({ ok: false, error: validationError });
                 return;
             }
 

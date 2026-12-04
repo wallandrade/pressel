@@ -1,7 +1,17 @@
 const crypto = require("crypto");
 
+const { isKvConfigured, getKvClient } = require("./_kv");
+
 const SESSION_COOKIE_NAME = "pressel_admin_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 8;
+
+// Limite de tentativas de login por IP.
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_WINDOW_SECONDS = 15 * 60;
+const FAIL_KEY_PREFIX = "presselLoginFail:";
+
+// Fallback em memoria (por instancia) caso o Redis/KV nao esteja disponivel.
+const memoryFailures = new Map();
 
 function normalizeCredential(value) {
     return String(value || "").trim();
@@ -25,6 +35,120 @@ function parseJsonBody(req) {
             reject(new Error("Corpo de requisicao invalido."));
         }
     });
+}
+
+function sha256(value) {
+    return crypto.createHash("sha256").update(String(value), "utf8").digest();
+}
+
+// Comparacao em tempo constante: compara hashes SHA-256 (sempre 32 bytes).
+function safeEqual(a, b) {
+    return crypto.timingSafeEqual(sha256(a), sha256(b));
+}
+
+function getClientIp(req) {
+    const headers = req.headers || {};
+    const forwarded = String(headers["x-vercel-forwarded-for"] || headers["x-real-ip"] || headers["x-forwarded-for"] || "")
+        .split(",")[0]
+        .trim();
+    const ip = forwarded || (req.socket && req.socket.remoteAddress) || "unknown";
+    return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
+}
+
+function memoryPrune(now) {
+    memoryFailures.forEach((entry, key) => {
+        if (entry.resetAt <= now) {
+            memoryFailures.delete(key);
+        }
+    });
+}
+
+async function readTtl(kv, key) {
+    try {
+        return Number(await kv.ttl(key));
+    } catch (error) {
+        return -1;
+    }
+}
+
+// Garante expiracao da chave. Retorna o TTL em segundos, ou 0 se nao deu
+// para confirmar (a chave e removida: nunca bloqueia sem TTL).
+async function ensureFailureTtl(kv, key, count) {
+    let ttl = await readTtl(kv, key);
+    if (count === 1 || ttl < 0) {
+        try {
+            await kv.expire(key, LOCK_WINDOW_SECONDS);
+        } catch (error) {
+            // confere o TTL abaixo; expire que falha nao pode deixar a chave eterna
+        }
+        ttl = await readTtl(kv, key);
+    }
+
+    if (ttl > 0) {
+        return ttl;
+    }
+
+    try {
+        await kv.del(key);
+    } catch (error) {
+        // sem TTL confirmado: o chamador nao bloqueia por esta chave
+    }
+    return 0;
+}
+
+function memoryRecordAttempt(ipKey) {
+    const now = Date.now();
+    memoryPrune(now);
+    let entry = memoryFailures.get(ipKey);
+    if (!entry || entry.resetAt <= now) {
+        entry = { count: 1, resetAt: now + LOCK_WINDOW_SECONDS * 1000 };
+        memoryFailures.set(ipKey, entry);
+    } else {
+        entry.count += 1;
+    }
+
+    return {
+        limited: entry.count > MAX_FAILED_ATTEMPTS,
+        retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
+    };
+}
+
+// Incrementa antes de checar a senha. O incr do Redis e atomico, entao uma
+// rajada paralela nao passa do limite. Retorna { limited, retryAfter }.
+async function recordAttempt(ipKey) {
+    if (isKvConfigured()) {
+        try {
+            const kv = getKvClient();
+            const key = FAIL_KEY_PREFIX + ipKey;
+            const count = Number(await kv.incr(key));
+            const ttl = await ensureFailureTtl(kv, key, count);
+            if (ttl > 0) {
+                return {
+                    limited: count > MAX_FAILED_ATTEMPTS,
+                    retryAfter: ttl
+                };
+            }
+        } catch (error) {
+            try {
+                await getKvClient().del(FAIL_KEY_PREFIX + ipKey);
+            } catch (ignore) {
+                // sem TTL confirmado: nao deixar a chave decidir o bloqueio
+            }
+        }
+    }
+
+    return memoryRecordAttempt(ipKey);
+}
+
+async function clearFailures(ipKey) {
+    memoryFailures.delete(ipKey);
+    if (isKvConfigured()) {
+        try {
+            await getKvClient().del(FAIL_KEY_PREFIX + ipKey);
+        } catch (error) {
+            // sem problema: a janela expira sozinha
+        }
+    }
 }
 
 function signValue(value, secret) {
@@ -57,15 +181,35 @@ module.exports = async (req, res) => {
         return;
     }
 
+    res.setHeader("Cache-Control", "no-store");
+
     try {
+        const ipKey = getClientIp(req);
+
+        const attempt = await recordAttempt(ipKey);
+        if (attempt.limited) {
+            res.setHeader("Retry-After", String(attempt.retryAfter));
+            res.status(429).json({
+                ok: false,
+                error: "Muitas tentativas. Tente novamente em alguns minutos."
+            });
+            return;
+        }
+
         const body = await parseJsonBody(req);
         const username = normalizeCredential(body.username);
         const password = normalizeCredential(body.password);
 
-        if (username !== adminUser || password !== adminPass) {
+        // Avalia usuario e senha sempre (sem curto-circuito), em tempo constante.
+        const userOk = safeEqual(username, adminUser);
+        const passOk = safeEqual(password, adminPass);
+
+        if (!(userOk && passOk)) {
             res.status(401).json({ ok: false, error: "Usuario ou senha invalidos." });
             return;
         }
+
+        await clearFailures(ipKey);
 
         const token = issueToken(adminSecret);
         const cookie = [
