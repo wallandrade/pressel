@@ -60,22 +60,41 @@ function sanitizeButtonUrl(value) {
     return isHttpUrl(url) ? url : "";
 }
 
+function isHttpsUrl(value) {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === "https:";
+    } catch (error) {
+        return false;
+    }
+}
+
+const IMAGE_URL_ERROR = "URL da foto recusada. Use https:// ou um caminho do site comecando com / (ex.: /foto.png).";
+
 function sanitizeImageUrl(value) {
     const url = sanitizeText(value, MAX_IMAGE_URL_LENGTH);
     if (!url || url.startsWith("data:")) {
         return "";
     }
 
-    if (isHttpUrl(url)) {
+    if (isHttpsUrl(url)) {
         return url;
     }
 
-    // Caminho do proprio site (/x.png); bloqueia "//host" (protocolo relativo) e "/\\host".
+    // Caminho do proprio site (/x.png). Bloqueia "//host", "/\\host" e http:.
     if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) {
         return url;
     }
 
     return "";
+}
+
+function rejectedImageUrl(value) {
+    const raw = sanitizeText(value, MAX_IMAGE_URL_LENGTH);
+    if (!raw || sanitizeImageUrl(raw)) {
+        return "";
+    }
+    return IMAGE_URL_ERROR;
 }
 
 function emptyPageConfig() {
@@ -210,6 +229,12 @@ module.exports = async (req, res) => {
 
             if (!KNOWN_PAGES[pageKey]) {
                 res.status(400).json({ ok: false, error: "Pagina invalida." });
+                return;
+            }
+
+            const imageError = rejectedImageUrl(body.imageUrl);
+            if (imageError) {
+                res.status(400).json({ ok: false, error: imageError });
                 return;
             }
 

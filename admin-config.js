@@ -89,8 +89,8 @@
         }
     }
 
-    // Foto: aceita http/https ou caminho do proprio site (/x.png). Bloqueia "//" (protocolo relativo),
-    // "\\" e outros esquemas.
+    // Foto: so https:// ou caminho do proprio site (/x.png). Recusa http: (o CSP
+    // nao carrega), "//host", "/\\host", javascript: e data:.
     function sanitizeImageUrl(value) {
         var url = sanitizeUrl(value);
         if (!url) {
@@ -101,7 +101,20 @@
             return (url.charAt(1) === "/" || url.charAt(1) === "\\") ? "" : url;
         }
 
-        return sanitizeHttpUrl(url);
+        try {
+            var parsed = new URL(url);
+            return parsed.protocol === "https:" ? url : "";
+        } catch (err) {
+            return "";
+        }
+    }
+
+    function imageUrlError(value) {
+        var raw = sanitizeUrl(value);
+        if (!raw || sanitizeImageUrl(raw)) {
+            return "";
+        }
+        return "URL da foto recusada. Use https:// ou um caminho do site comecando com / (ex.: /foto.png).";
     }
 
     function sanitizeText(value) {
@@ -362,6 +375,11 @@
     }
 
     function saveServerPageConfig(pageKey, nextConfig) {
+        var imageError = imageUrlError(nextConfig && nextConfig.imageUrl);
+        if (imageError) {
+            return Promise.reject(new Error(imageError));
+        }
+
         var normalized = normalizeConfig(nextConfig);
 
         return fetch("/api/page-config", {
@@ -435,6 +453,7 @@
         applyCurrentPageConfig: applyCurrentPageConfig,
         fetchServerPageConfig: fetchServerPageConfig,
         saveServerPageConfig: saveServerPageConfig,
+        imageUrlError: imageUrlError,
         clearServerPageConfig: clearServerPageConfig
     };
 

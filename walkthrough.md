@@ -38,7 +38,7 @@ The panel lets the owner change, per page: photo URL, button link, title, descri
 - `api/admin-login.js` — `POST`, checks `ADMIN_USERNAME` / `ADMIN_PASSWORD` (constant-time compare), issues a signed session cookie (`HttpOnly; Secure; SameSite=Strict`, 8 hours). After 5 failed attempts from the same IP the login is blocked for 15 minutes (counter in Redis/KV, in-memory fallback).
 - `api/admin-session.js` — `GET`, tells whether the current cookie is valid.
 - `api/admin-logout.js` — `POST`, clears the cookie.
-- `api/page-config.js` — `GET` is public (landing pages read it); `POST`/`DELETE` require the admin session. Button links must be `http(s)`; photos must be `http(s)` or a site path (not `//host`).
+- `api/page-config.js` — `GET` is public (landing pages read it); `POST`/`DELETE` require the admin session. Button links must be `http(s)`; photos must be `https://` or a site path starting with a single `/` (not `http:`, not `//host`). An invalid photo URL is rejected with a message in the admin panel and HTTP 400 from the API.
 - `api/admin-images.js` — admin session required; stores uploaded images (data URLs of PNG/JPEG/WEBP/GIF, validated on the server) in Redis/KV.
 
 Environment variables (set in Vercel, never committed): `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, and the Redis/KV variables read by `api/_kv.js` (`KV_REST_API_URL` / `KV_REST_API_TOKEN`, or the `UPSTASH_REDIS_REST_*` / `REDIS_REST_API_*` equivalents).

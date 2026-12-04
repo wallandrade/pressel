@@ -1015,6 +1015,11 @@
             saveBtn.addEventListener("click", function () {
                 var pageKey = pageSelect.value;
                 var pageLabel = pages[pageKey] ? pages[pageKey].label : pageKey;
+                var imageError = configApi.imageUrlError(imageInput.value);
+                if (imageError) {
+                    setStatus(imageError, true);
+                    return;
+                }
                 setStatus("Salvando no banco de dados...", false, true);
                 saveBtn.disabled = true;
 
