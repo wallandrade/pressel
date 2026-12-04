@@ -96,47 +96,26 @@ async function ensureFailureTtl(kv, key, count) {
     return 0;
 }
 
-function memoryRegisterFailure(ipKey) {
+function memoryRecordAttempt(ipKey) {
     const now = Date.now();
     memoryPrune(now);
-    const entry = memoryFailures.get(ipKey);
+    let entry = memoryFailures.get(ipKey);
     if (!entry || entry.resetAt <= now) {
-        memoryFailures.set(ipKey, { count: 1, resetAt: now + LOCK_WINDOW_SECONDS * 1000 });
-        return;
+        entry = { count: 1, resetAt: now + LOCK_WINDOW_SECONDS * 1000 };
+        memoryFailures.set(ipKey, entry);
+    } else {
+        entry.count += 1;
     }
-    entry.count += 1;
+
+    return {
+        limited: entry.count > MAX_FAILED_ATTEMPTS,
+        retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
+    };
 }
 
-async function getLockState(ipKey) {
-    // Retorna { locked, retryAfter }.
-    if (isKvConfigured()) {
-        try {
-            const kv = getKvClient();
-            const key = FAIL_KEY_PREFIX + ipKey;
-            const count = Number(await kv.get(key)) || 0;
-            if (count >= MAX_FAILED_ATTEMPTS) {
-                const ttl = await ensureFailureTtl(kv, key, count);
-                if (ttl > 0) {
-                    return { locked: true, retryAfter: ttl };
-                }
-            } else {
-                return { locked: false, retryAfter: 0 };
-            }
-        } catch (error) {
-            // cai para a memoria
-        }
-    }
-
-    const now = Date.now();
-    memoryPrune(now);
-    const entry = memoryFailures.get(ipKey);
-    if (entry && entry.count >= MAX_FAILED_ATTEMPTS) {
-        return { locked: true, retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)) };
-    }
-    return { locked: false, retryAfter: 0 };
-}
-
-async function registerFailure(ipKey) {
+// Incrementa antes de checar a senha. O incr do Redis e atomico, entao uma
+// rajada paralela nao passa do limite. Retorna { limited, retryAfter }.
+async function recordAttempt(ipKey) {
     if (isKvConfigured()) {
         try {
             const kv = getKvClient();
@@ -144,7 +123,10 @@ async function registerFailure(ipKey) {
             const count = Number(await kv.incr(key));
             const ttl = await ensureFailureTtl(kv, key, count);
             if (ttl > 0) {
-                return;
+                return {
+                    limited: count > MAX_FAILED_ATTEMPTS,
+                    retryAfter: ttl
+                };
             }
         } catch (error) {
             try {
@@ -155,7 +137,7 @@ async function registerFailure(ipKey) {
         }
     }
 
-    memoryRegisterFailure(ipKey);
+    return memoryRecordAttempt(ipKey);
 }
 
 async function clearFailures(ipKey) {
@@ -204,9 +186,9 @@ module.exports = async (req, res) => {
     try {
         const ipKey = getClientIp(req);
 
-        const lock = await getLockState(ipKey);
-        if (lock.locked) {
-            res.setHeader("Retry-After", String(lock.retryAfter));
+        const attempt = await recordAttempt(ipKey);
+        if (attempt.limited) {
+            res.setHeader("Retry-After", String(attempt.retryAfter));
             res.status(429).json({
                 ok: false,
                 error: "Muitas tentativas. Tente novamente em alguns minutos."
@@ -223,7 +205,6 @@ module.exports = async (req, res) => {
         const passOk = safeEqual(password, adminPass);
 
         if (!(userOk && passOk)) {
-            await registerFailure(ipKey);
             res.status(401).json({ ok: false, error: "Usuario ou senha invalidos." });
             return;
         }
